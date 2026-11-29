@@ -6,29 +6,40 @@ import time
 import requests
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-CHANNEL = "deerzone"
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
-STATE_FILE = "last_id.txt"
-MAX_VIDEO_BYTES = int(9.5 * 1024 * 1024)  # Лимит Discord — 10 МБ, берём с запасом
+FEEDS = [
+    {
+        "channel": "deerzone",
+        "webhook_env": "DISCORD_WEBHOOK_URL",
+        "state_file": "last_id.txt",
+        "color": 0x5865F2,
+    },
+    {
+        "channel": "Fortnite_KH",
+        "webhook_env": "DISCORD_WEBHOOK_FORTNITE",
+        "state_file": "last_id_fortnite.txt",
+        "color": 0x2BCAFF,
+    },
+]
+
+MAX_VIDEO_BYTES = int(9.5 * 1024 * 1024)
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 
-def get_last_id():
-    if os.path.exists(STATE_FILE):
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
+def get_last_id(state_file):
+    if os.path.exists(state_file):
+        with open(state_file, "r", encoding="utf-8") as f:
             content = f.read().strip()
             if content.isdigit():
                 return int(content)
     return 0
 
 
-def save_last_id(post_id):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
+def save_last_id(state_file, post_id):
+    with open(state_file, "w", encoding="utf-8") as f:
         f.write(str(post_id))
 
 
 def html_to_discord_md(node):
-    """Переводит HTML-разметку Telegram в полноценный Markdown Discord."""
     if isinstance(node, NavigableString):
         return str(node)
     if not isinstance(node, Tag):
@@ -42,6 +53,8 @@ def html_to_discord_md(node):
     if node.name in ("b", "strong"):
         return f"**{inner}**" if inner.strip() else inner
     if node.name in ("i", "em"):
+        if "emoji" in node.get("class", []):
+            return inner
         return f"*{inner}*" if inner.strip() else inner
     if node.name in ("s", "del", "strike"):
         return f"~~{inner}~~" if inner.strip() else inner
@@ -51,6 +64,9 @@ def html_to_discord_md(node):
         return f"`{inner}`"
     if node.name == "pre":
         return f"```\n{inner}\n```"
+    if node.name == "blockquote":
+        lines = [f"> {line}" for line in inner.strip().splitlines()]
+        return "\n".join(lines) + "\n"
     if node.name == "tg-spoiler" or (
         node.name == "span" and "tg-spoiler" in node.get("class", [])
     ):
@@ -72,8 +88,8 @@ def extract_bg_url(el):
     return match.group(1) if match else None
 
 
-def fetch_posts():
-    url = f"https://t.me/s/{CHANNEL}"
+def fetch_posts(channel):
+    url = f"https://t.me/s/{channel}"
     resp = requests.get(url, headers=HEADERS, timeout=20)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
@@ -87,7 +103,6 @@ def fetch_posts():
 
         parts = []
 
-        # Ответ на другой пост (цитата)
         reply_el = msg.select_one(".tgme_widget_message_reply")
         if reply_el:
             reply_author = reply_el.select_one(".tgme_widget_message_author_name")
@@ -97,14 +112,12 @@ def fetch_posts():
             if author_str or text_str:
                 parts.append(f"> **{author_str}:** {text_str}" if author_str else f"> {text_str}")
 
-        # Основной текст с форматированием
         text_el = msg.select_one(".tgme_widget_message_text")
         if text_el:
             formatted = html_to_discord_md(text_el).strip()
             if formatted:
                 parts.append(formatted)
 
-        # Опросы
         poll_el = msg.select_one(".tgme_widget_message_poll")
         if poll_el:
             q = poll_el.select_one(".tgme_widget_message_poll_question")
@@ -116,21 +129,18 @@ def fetch_posts():
 
         full_text = "\n\n".join(parts)
 
-        # Все фотографии из поста/альбома
         photos = []
         for photo in msg.select(".tgme_widget_message_photo_wrap"):
             u = extract_bg_url(photo)
             if u and u not in photos:
                 photos.append(u)
 
-        # Видео (прямые ссылки на mp4, если Telegram их отдаёт в веб-версии)
         video_urls = []
         for v in msg.select("video"):
             src = v.get("src")
             if src and src not in video_urls:
                 video_urls.append(src)
 
-        # Превью видео (на случай, если само видео слишком тяжёлое)
         video_thumbs = []
         for thumb in msg.select(".tgme_widget_message_video_thumb, .tgme_widget_message_roundvideo_thumb"):
             u = extract_bg_url(thumb)
@@ -143,20 +153,18 @@ def fetch_posts():
             or msg.select_one(".tgme_widget_message_video_wrap, .tgme_widget_message_roundvideo_wrap")
         )
 
-        # Превью внешней ссылки (если нет фото и видео)
         link_preview_img = None
         if not photos and not video_thumbs:
             lp = msg.select_one(".link_preview_image")
             if lp:
                 link_preview_img = extract_bg_url(lp)
 
-        # Поиск ссылки на YouTube для встроенного плеера Discord
         yt_match = re.search(r"(https?://(?:www\.)?(?:youtube\.com/watch\?v=[\w-]+|youtu\.be/[\w-]+)[^\s\)]*)", full_text)
         youtube_url = yt_match.group(1) if yt_match else None
 
         posts.append({
             "id": post_id,
-            "url": f"https://t.me/{CHANNEL}/{post_id}",
+            "url": f"https://t.me/{channel}/{post_id}",
             "text": full_text,
             "photos": photos,
             "video_urls": video_urls,
@@ -170,7 +178,6 @@ def fetch_posts():
 
 
 def download_small_video(url):
-    """Скачивает видео в память, только если оно влезает в лимит Discord."""
     try:
         r = requests.get(url, headers=HEADERS, stream=True, timeout=25)
         r.raise_for_status()
@@ -191,37 +198,35 @@ def download_small_video(url):
         return None
 
 
-def send_to_discord(post):
+def send_to_discord(post, channel, webhook_url, color):
     video_file = None
     for v_url in post["video_urls"]:
         video_file = download_small_video(v_url)
         if video_file:
             break
 
-    # Собираем список картинок для отображения
     images = list(post["photos"])
     if not video_file and post["video_thumbs"]:
         images.extend(post["video_thumbs"])
     if not images and post["link_preview_img"]:
         images.append(post["link_preview_img"])
 
-    footer_text = f"@{CHANNEL} • Открыть оригинал в Telegram"
+    footer_text = f"@{channel} • Открыть оригинал в Telegram"
     if post["has_video"] and not video_file:
-        footer_text = f"@{CHANNEL} • 🎬 Видео слишком большое — смотреть в Telegram"
+        footer_text = f"@{channel} • 🎬 Видео слишком большое — смотреть в Telegram"
 
     main_embed = {
         "author": {
-            "name": f"@{CHANNEL}",
+            "name": f"@{channel}",
             "url": post["url"],
         },
         "description": post["text"][:4096] if post["text"] else "*Медиа-пост без текста*",
         "url": post["url"],
-        "color": 0x5865F2,
+        "color": color,
         "footer": {"text": footer_text},
     }
 
     embeds = [main_embed]
-    # Первые 4 фото склеиваются Discord в одну сетку благодаря одинаковому url
     if images:
         main_embed["image"] = {"url": images[0]}
         for img_url in images[1:4]:
@@ -232,45 +237,59 @@ def send_to_discord(post):
         payload["content"] = post["youtube_url"]
 
     if video_file:
-        files = {"file": (f"{CHANNEL}_{post['id']}.mp4", video_file, "video/mp4")}
+        files = {"file": (f"{channel}_{post['id']}.mp4", video_file, "video/mp4")}
         r = requests.post(
-            WEBHOOK_URL,
+            webhook_url,
             data={"payload_json": json.dumps(payload)},
             files=files,
             timeout=30,
         )
     else:
-        r = requests.post(WEBHOOK_URL, json=payload, timeout=20)
+        r = requests.post(webhook_url, json=payload, timeout=20)
     r.raise_for_status()
 
-    # Если в альбоме больше 4 фото — досылаем остальные пачками по 4
     remaining = images[4:]
     for i in range(0, len(remaining), 4):
         batch = remaining[i:i + 4]
         batch_url = f"{post['url']}?part={i}"
         extra_embeds = [{"url": batch_url, "image": {"url": u}} for u in batch]
-        r2 = requests.post(WEBHOOK_URL, json={"embeds": extra_embeds}, timeout=20)
+        r2 = requests.post(webhook_url, json={"embeds": extra_embeds}, timeout=20)
         r2.raise_for_status()
         time.sleep(1)
 
 
-def main():
-    last_id = get_last_id()
-    posts = fetch_posts()
+def process_feed(feed):
+    webhook_url = os.environ.get(feed["webhook_env"])
+    if not webhook_url:
+        print(f"Пропуск {feed['channel']}: не задан секрет {feed['webhook_env']}")
+        return
+
+    channel = feed["channel"]
+    state_file = feed["state_file"]
+    last_id = get_last_id(state_file)
+    posts = fetch_posts(channel)
     if not posts:
         return
 
     if last_id == 0:
         latest = posts[-1]
-        send_to_discord(latest)
-        save_last_id(latest["id"])
+        send_to_discord(latest, channel, webhook_url, feed["color"])
+        save_last_id(state_file, latest["id"])
         return
 
     new_posts = [p for p in posts if p["id"] > last_id]
     for post in new_posts:
-        send_to_discord(post)
-        save_last_id(post["id"])
+        send_to_discord(post, channel, webhook_url, feed["color"])
+        save_last_id(state_file, post["id"])
         time.sleep(2)
+
+
+def main():
+    for feed in FEEDS:
+        try:
+            process_feed(feed)
+        except Exception as e:
+            print(f"Ошибка при обработке {feed['channel']}: {e}")
 
 
 if __name__ == "__main__":
