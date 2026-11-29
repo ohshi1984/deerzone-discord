@@ -27,6 +27,8 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_WEBHOOK_FORTNITE: ${{ secrets.DISCORD_WEBHOOK_FORTNITE }}
+          DISCORD_WEBHOOK_OVERWATCH: ${{ secrets.DISCORD_WEBHOOK_OVERWATCH }}
+          DISCORD_WEBHOOK_DBD: ${{ secrets.DISCORD_WEBHOOK_DBD }}
         run: python bot.py
 
       - name: Save last post IDs
