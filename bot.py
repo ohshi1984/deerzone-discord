@@ -22,8 +22,8 @@ FEEDS = [
         "webhook_env": "DISCORD_WEBHOOK_FORTNITE",
         "state_file": "last_id_fortnite.txt",
         "color": 0x2BCAFF,
-        "skip_forwarded": True,      # Блокирует репосты из других каналов (Twitch Abuse и т.д.)
-        "skip_with_buttons": True,   # Блокирует посты с кнопками («Участвовать», «Скидки на V-баксы»)
+        "skip_forwarded": True,
+        "skip_with_buttons": True,
         "block_keywords": [
             "donatov",
             "розыгрыш",
@@ -38,6 +38,50 @@ FEEDS = [
             "Поиск команды",
             "Fortnite News",
             "Loading...",
+        ],
+    },
+    {
+        "channel": "overfire_ru",
+        "webhook_env": "DISCORD_WEBHOOK_OVERWATCH",
+        "state_file": "last_id_overwatch.txt",
+        "color": 0xCD7F32,
+        "skip_forwarded": True,
+        "skip_with_buttons": True,
+        "block_keywords": [
+            "erid:",
+            "#реклама",
+            "промокод",
+            "розыгрыш",
+            "победителей",
+            "участвовать",
+        ],
+        "strip_lines_with": [
+            "Буст канала",
+            "Поддержать проект",
+            "Предложить новость",
+        ],
+    },
+    {
+        "channel": "deadbydaylight_overhear",
+        "webhook_env": "DISCORD_WEBHOOK_DBD",
+        "state_file": "last_id_dbd.txt",
+        "color": 0x8A0303,
+        "skip_forwarded": True,
+        "skip_with_buttons": True,
+        "block_keywords": [
+            "gearup",
+            "пробный период",
+            "попробуйте сейчас",
+            "оптимизации соединения",
+            "erid:",
+            "#реклама",
+            "промокод",
+            "розыгрыш",
+            "победителей",
+            "участвовать",
+        ],
+        "strip_lines_with": [
+            "У Костра | Dead by Daylight",
         ],
     },
 ]
@@ -61,7 +105,7 @@ def save_last_id(state_file, post_id):
 
 
 def wrap_md(text, marker):
-    """Выносит пробелы за пределы Markdown-тегов, чтобы Discord не ломал жирный шрифт."""
+    """Выносит пробелы за пределы Markdown-тегов, чтобы Discord не ломал форматирование."""
     if not text.strip():
         return text
     leading = text[:len(text) - len(text.lstrip())]
@@ -88,7 +132,7 @@ def html_to_discord_md(node):
         return wrap_md(inner, "*")
     if node.name in ("s", "del", "strike"):
         return wrap_md(inner, "~~")
-    if node.name == "u":
+    if node.name in ("u",):
         return wrap_md(inner, "__")
     if node.name == "code":
         return f"`{inner}`"
@@ -127,7 +171,6 @@ def clean_text(text, strip_lines_with):
         if any(marker.lower() in line_lower for marker in strip_lines_with):
             continue
         cleaned_lines.append(line)
-    # Убираем лишние пустые строки в конце
     return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
 
 
@@ -334,7 +377,6 @@ def process_feed(feed):
         return
 
     if last_id == 0:
-        # При первом запуске ищем последний НЕ рекламный пост
         valid_posts = [p for p in posts if not should_skip_post(p, feed)]
         if valid_posts:
             latest = valid_posts[-1]
