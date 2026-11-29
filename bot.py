@@ -12,12 +12,33 @@ FEEDS = [
         "webhook_env": "DISCORD_WEBHOOK_URL",
         "state_file": "last_id.txt",
         "color": 0x5865F2,
+        "skip_forwarded": False,
+        "skip_with_buttons": False,
+        "block_keywords": ["erid:", "#реклама"],
+        "strip_lines_with": [],
     },
     {
         "channel": "Fortnite_KH",
         "webhook_env": "DISCORD_WEBHOOK_FORTNITE",
         "state_file": "last_id_fortnite.txt",
         "color": 0x2BCAFF,
+        "skip_forwarded": True,      # Блокирует репосты из других каналов (Twitch Abuse и т.д.)
+        "skip_with_buttons": True,   # Блокирует посты с кнопками («Участвовать», «Скидки на V-баксы»)
+        "block_keywords": [
+            "donatov",
+            "розыгрыш",
+            "победителей",
+            "участвовать",
+            "скидки на v-баксы",
+            "промокод",
+            "erid:",
+            "#реклама",
+        ],
+        "strip_lines_with": [
+            "Поиск команды",
+            "Fortnite News",
+            "Loading...",
+        ],
     },
 ]
 
@@ -88,6 +109,31 @@ def extract_bg_url(el):
     return match.group(1) if match else None
 
 
+def clean_text(text, strip_lines_with):
+    if not strip_lines_with or not text:
+        return text
+    cleaned_lines = []
+    for line in text.splitlines():
+        line_lower = line.lower()
+        if any(marker.lower() in line_lower for marker in strip_lines_with):
+            continue
+        cleaned_lines.append(line)
+    # Убираем лишние пустые строки в конце
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
+
+
+def should_skip_post(post, feed):
+    if feed.get("skip_forwarded") and post["is_forwarded"]:
+        return True
+    if feed.get("skip_with_buttons") and post["has_buttons"]:
+        return True
+    text_lower = post["text"].lower()
+    for kw in feed.get("block_keywords", []):
+        if kw.lower() in text_lower:
+            return True
+    return False
+
+
 def fetch_posts(channel):
     url = f"https://t.me/s/{channel}"
     resp = requests.get(url, headers=HEADERS, timeout=20)
@@ -100,6 +146,11 @@ def fetch_posts(channel):
         if "/" not in data_post:
             continue
         post_id = int(data_post.split("/")[-1])
+
+        is_forwarded = bool(msg.select_one(".tgme_widget_message_forwarded_from"))
+        has_buttons = bool(
+            msg.select_one(".tgme_widget_message_inline_keyboard, .tgme_widget_message_inline_button")
+        )
 
         parts = []
 
@@ -172,6 +223,8 @@ def fetch_posts(channel):
             "has_video": has_video,
             "link_preview_img": link_preview_img,
             "youtube_url": youtube_url,
+            "is_forwarded": is_forwarded,
+            "has_buttons": has_buttons,
         })
 
     return sorted(posts, key=lambda x: x["id"])
@@ -272,13 +325,23 @@ def process_feed(feed):
         return
 
     if last_id == 0:
-        latest = posts[-1]
-        send_to_discord(latest, channel, webhook_url, feed["color"])
-        save_last_id(state_file, latest["id"])
+        # При первом запуске ищем последний НЕ рекламный пост
+        valid_posts = [p for p in posts if not should_skip_post(p, feed)]
+        if valid_posts:
+            latest = valid_posts[-1]
+            latest["text"] = clean_text(latest["text"], feed.get("strip_lines_with", []))
+            send_to_discord(latest, channel, webhook_url, feed["color"])
+        save_last_id(state_file, posts[-1]["id"])
         return
 
     new_posts = [p for p in posts if p["id"] > last_id]
     for post in new_posts:
+        if should_skip_post(post, feed):
+            print(f"Пропущен рекламный/нежелательный пост {channel}/{post['id']}")
+            save_last_id(state_file, post["id"])
+            continue
+
+        post["text"] = clean_text(post["text"], feed.get("strip_lines_with", []))
         send_to_discord(post, channel, webhook_url, feed["color"])
         save_last_id(state_file, post["id"])
         time.sleep(2)
