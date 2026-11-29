@@ -60,6 +60,15 @@ def save_last_id(state_file, post_id):
         f.write(str(post_id))
 
 
+def wrap_md(text, marker):
+    """Выносит пробелы за пределы Markdown-тегов, чтобы Discord не ломал жирный шрифт."""
+    if not text.strip():
+        return text
+    leading = text[:len(text) - len(text.lstrip())]
+    trailing = text[len(text.rstrip()):]
+    return f"{leading}{marker}{text.strip()}{marker}{trailing}"
+
+
 def html_to_discord_md(node):
     if isinstance(node, NavigableString):
         return str(node)
@@ -72,15 +81,15 @@ def html_to_discord_md(node):
     inner = "".join(html_to_discord_md(child) for child in node.children)
 
     if node.name in ("b", "strong"):
-        return f"**{inner}**" if inner.strip() else inner
+        return wrap_md(inner, "**")
     if node.name in ("i", "em"):
         if "emoji" in node.get("class", []):
             return inner
-        return f"*{inner}*" if inner.strip() else inner
+        return wrap_md(inner, "*")
     if node.name in ("s", "del", "strike"):
-        return f"~~{inner}~~" if inner.strip() else inner
+        return wrap_md(inner, "~~")
     if node.name == "u":
-        return f"__{inner}__" if inner.strip() else inner
+        return wrap_md(inner, "__")
     if node.name == "code":
         return f"`{inner}`"
     if node.name == "pre":
@@ -91,14 +100,14 @@ def html_to_discord_md(node):
     if node.name == "tg-spoiler" or (
         node.name == "span" and "tg-spoiler" in node.get("class", [])
     ):
-        return f"||{inner}||"
+        return wrap_md(inner, "||")
     if node.name == "a":
         href = node.get("href", "")
         if not href:
             return inner
         if inner.strip() == href.strip():
             return href
-        return f"[{inner}]({href})"
+        return f"[{inner.strip()}]({href})"
 
     return inner
 
