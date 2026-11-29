@@ -1,4 +1,4 @@
-name: Sync Deerzone to Discord
+name: Sync Telegram to Discord
 
 on:
   schedule:
@@ -26,11 +26,12 @@ jobs:
       - name: Run script
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_FORTNITE: ${{ secrets.DISCORD_WEBHOOK_FORTNITE }}
         run: python bot.py
 
-      - name: Save last post ID
+      - name: Save last post IDs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add last_id.txt
+          git add last_id*.txt
           git diff --quiet --staged || (git commit -m "Update last_id" && git push)
