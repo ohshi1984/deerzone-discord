@@ -43,29 +43,44 @@ def fetch_posts():
                 br.replace_with("\n")
             text = text_el.get_text().strip()
 
+        # Собираем обычные фото, превью видео, кружочков и превью ссылок
         images = []
-        for photo in msg.select(".tgme_widget_message_photo_wrap"):
-            style = photo.get("style", "")
-            match = re.search(r"url\('([^']+)'\)", style)
+        media_selectors = (
+            ".tgme_widget_message_photo_wrap, "
+            ".tgme_widget_message_video_thumb, "
+            ".tgme_widget_message_roundvideo_thumb, "
+            ".link_preview_image"
+        )
+        for media in msg.select(media_selectors):
+            style = media.get("style", "")
+            match = re.search(r"url\(['\"]?([^'\")]+)['\"]?\)", style)
             if match:
                 images.append(match.group(1))
+
+        has_video = bool(
+            msg.select_one(
+                ".tgme_widget_message_video_wrap, .tgme_widget_message_roundvideo_wrap"
+            )
+        )
 
         posts.append({
             "id": post_id,
             "url": f"https://t.me/{CHANNEL}/{post_id}",
             "text": text,
             "images": images,
+            "has_video": has_video,
         })
 
     return sorted(posts, key=lambda x: x["id"])
 
 
 def send_to_discord(post):
+    footer_text = f"@{CHANNEL} • 🎬 Смотреть видео в Telegram" if post["has_video"] else f"@{CHANNEL} • Открыть в Telegram"
     embed = {
         "description": post["text"][:4000] if post["text"] else "*Медиа-пост без текста*",
         "url": post["url"],
         "color": 0x5865F2,
-        "footer": {"text": f"@{CHANNEL} • Открыть в Telegram"},
+        "footer": {"text": footer_text},
     }
     if post["images"]:
         embed["image"] = {"url": post["images"][0]}
@@ -85,7 +100,6 @@ def main():
     if not posts:
         return
 
-    # При самом первом запуске отправим только 1 последний пост, чтобы не спамить
     if last_id == 0:
         latest = posts[-1]
         send_to_discord(latest)
